@@ -8420,6 +8420,10 @@ function SaisiePassage({ seuilsGlobaux, setSeuilsGlobaux, setReinterventions, se
             // Un poste est "renseigne" si etat non vide, ou une capture/iv > 0, ou molecule posee.
             function posteRenseigne(pid) {
               var x = saisies[pid]; if (!x) return false;
+              // "vu" est pose des qu'un poste est reellement releve (meme "Aucune"/RAS),
+              // donc un poste controle sans activite est aussi marque comme deja saisi.
+              if (x.vu===true || x.vu==="true") return true;
+              if (x.statut_poste) return true;
               if (x.etat !== undefined && x.etat !== "") return true;
               return Object.keys(x).some(function(k){ return (k.indexOf("cap_")===0 || k.indexOf("iv_")===0) && parseInt(x[k]||0) > 0; });
             }
@@ -8525,7 +8529,7 @@ function SaisiePassage({ seuilsGlobaux, setSeuilsGlobaux, setReinterventions, se
                 </div>
 
 
-                <div style={{ fontSize:11, color:"#7a90aa", marginBottom:8 }}>{nbValides} poste(s) valide(s) sur {tousPostes.length}</div>
+                <div style={{ fontSize:11, color:"#7a90aa", marginBottom:8 }}>{tousPostes.filter(function(pp){return posteRenseigne(pp.id);}).length} poste(s) déjà saisi(s) sur {tousPostes.length}{editingPassage?" · modification en cours":""}</div>
 
                 {/* Barre de recherche + liste deroulante alphabetique de tous les postes */}
                 <input value={mobRecherche} onChange={function(e){ setMobRecherche(e.target.value); }}
