@@ -1097,6 +1097,92 @@ function _ficheConsomme(s){ const e=(s&&s.etat!=null)?String(s.etat).trim():""; 
 function _ficheExterieur(po){ if(!po)return false; if(po.type==="RE")return true; if(po.type==="RI")return false; return /ext/i.test(String(po.macro||po.zone||"")); }
 function _ficheValide(s){ return !!s && (s.vu===true || s.vu==="true" || _ficheConsomme(s) || _ficheCaptures(s)>0); }
 
+// Couleur d'une pastille de poste dans la fiche d'intervention, SELON LA CONSOMMATION
+// relevee ce passage : vert = sans activite, orange = partielle, rouge = totale/75-100 % ou
+// captures. Gris = poste present sur le plan mais non controle ce jour-la.
+function ficheConsoColorPlan(s){
+  if(s==null) return "#9ca3af";
+  var cap=_ficheCaptures(s), cons=_ficheConsomme(s);
+  if(!cons && !(cap>0)) return "#22c55e";
+  var el=String(s.etat||"").toLowerCase();
+  if(cap>0 || el.indexOf("tot")>=0 || el.indexOf("100")>=0 || el.indexOf("75")>=0) return "#ef4444";
+  return "#f59e0b";
+}
+function _chargerImageFiche(url){
+  return new Promise(function(resolve){
+    try {
+      var im=new Image(); im.crossOrigin="anonymous";
+      im.onload=function(){ resolve(im); };
+      im.onerror=function(){ resolve(null); };
+      im.src=url;
+    } catch(_e){ resolve(null); }
+  });
+}
+// Construit, pour la fiche d'intervention, le HTML des plans d'implantation avec les
+// pastilles des postes colorees selon leur consommation du passage. Rasterise chaque
+// image de plan (toutes pages) avec les pastilles bien lisibles meme sur une grande image.
+async function construirePlansFiche(saisies, posteById){
+  var esc=function(t){return String(t==null?"":t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");};
+  var H3="font-size:13px;color:#0f2864;border-bottom:1px solid #e5e7eb;padding-bottom:4px;margin:18px 0 8px";
+  try{
+    var plansRaw = await sbGet("plans").catch(function(){return null;});
+    var positions = await sbGet("poste_positions").catch(function(){return null;});
+    if(!Array.isArray(plansRaw) || !plansRaw.length) return "";
+    if(!Array.isArray(positions)) positions=[];
+    var html="";
+    for(var pi=0; pi<plansRaw.length; pi++){
+      var pl=plansRaw[pi];
+      var imgs=[];
+      try { imgs = pl.images ? (typeof pl.images==="string"?JSON.parse(pl.images||"[]"):pl.images) : []; } catch(_e){ imgs=[]; }
+      imgs = (imgs||[]).map(function(it){ return (it&&typeof it==="object")?{url:it.url||"",name:it.name||""}:{url:it||"",name:""}; }).filter(function(it){return it.url;});
+      if(!imgs.length && pl.img_url) imgs=[{url:pl.img_url,name:""}];
+      if(!imgs.length) continue;
+      var posns = positions.filter(function(q){ return String(q.plan_id)===String(pl.id); });
+      if(!posns.length) continue;
+      for(var pageIdx=0; pageIdx<imgs.length; pageIdx++){
+        var list = posns.filter(function(q){ return (q.page||0)===pageIdx; });
+        if(!list.length) continue;
+        var im = await _chargerImageFiche(imgs[pageIdx].url);
+        if(!im || !im.width) continue;
+        var canvas=document.createElement("canvas");
+        var sc=2; canvas.width=im.width*sc; canvas.height=im.height*sc;
+        var ctx=canvas.getContext("2d"); ctx.scale(sc,sc);
+        ctx.drawImage(im,0,0,im.width,im.height);
+        var k=Math.max(1, im.width/1100);   // pastilles proportionnelles a la taille de l'image
+        for(var li=0; li<list.length; li++){
+          var q=list[li];
+          var po=posteById[q.poste_id]||{id:q.poste_id};
+          var s = (saisies && Object.prototype.hasOwnProperty.call(saisies,q.poste_id)) ? saisies[q.poste_id] : null;
+          var col = ficheConsoColorPlan(s);
+          var x=(parseFloat(q.x)/100)*im.width, y=(parseFloat(q.y)/100)*im.height;
+          var r=(PASTILLE_CONFIG.size/2)*k;
+          canvasPastilleForme(ctx, POSTE_FORMES_DEFAUT[categorieForme(po)]||"rond", x, y, r, col);
+          var label=posteLabel(po.id);
+          ctx.fillStyle=PASTILLE_CONFIG.labelColor;
+          ctx.font="bold "+Math.round(posteLabelFontSize(label,PASTILLE_CONFIG.labelSize)*k)+"px sans-serif";
+          ctx.textAlign="center"; ctx.textBaseline="middle";
+          ctx.fillText(label,x,y);
+        }
+        // Legende consommation, dimensionnee avec l'image
+        var legendY=im.height-24*k, lx=10*k;
+        var legs=[["#22c55e","Sans activite"],["#f59e0b","Partielle"],["#ef4444","Totale / Capture"],["#9ca3af","Non controle"]];
+        ctx.font="bold "+Math.round(11*k)+"px sans-serif";
+        for(var gi=0; gi<legs.length; gi++){
+          canvasPastilleForme(ctx,"rond",lx+6*k,legendY,6*k,legs[gi][0]);
+          ctx.fillStyle="#111"; ctx.textAlign="left"; ctx.textBaseline="middle";
+          ctx.fillText(legs[gi][1],lx+16*k,legendY);
+          lx += ctx.measureText(legs[gi][1]).width + 28*k;
+        }
+        var dataUrl=canvas.toDataURL("image/jpeg",0.85);
+        var titre=esc(pl.label||"Plan")+(imgs.length>1?" — "+(imgs[pageIdx].name||("page "+(pageIdx+1))):"");
+        html += "<div style='page-break-inside:avoid;margin-top:12px'><div style='"+H3+"'>Plan — "+titre+"</div>"+
+          "<img src='"+dataUrl+"' style='width:100%;border:1px solid #e5e7eb;border-radius:6px'/></div>";
+      }
+    }
+    return html;
+  }catch(_e){ return ""; }
+}
+
 // Genere et imprime (PDF navigateur) la fiche d'intervention d'un passage.
 function genererFicheIntervention(p, postesTous, planActions){
   const esc = t=>String(t==null?"":t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
@@ -1191,19 +1277,27 @@ function genererFicheIntervention(p, postesTous, planActions){
   "</div>";
 
   const typeLabel = isDeiv ? "Passage DEIV (insectes volants)" : ("Contrôle périodique"+(p.type&&p.type!=="Rongeurs"?" — "+esc(p.type):""));
-  const body =
-    "<h1 style='font-size:20px;color:#0f2864;margin:0 0 6px'>Fiche d'intervention</h1>"+
-    "<div style='display:flex;gap:22px;flex-wrap:wrap;font-size:12px;color:#374151;margin-bottom:6px'>"+
-      "<div><strong>Date :</strong> "+esc(p.date)+"</div>"+
-      "<div><strong>Type :</strong> "+typeLabel+"</div>"+
-      "<div><strong>Technicien :</strong> "+esc(p.technicien||"—")+"</div>"+
-      "<div><strong>Site :</strong> "+esc(p.site||"")+"</div>"+
-    "</div>"+
-    corps+
-    "<div style='"+H3+"'>Notes du passage</div>"+notesHtml+
-    "<div style='"+H3+"'>Recommandations du jour</div>"+recosHtml+
-    signatureHtml;
-  exportHTML("Fiche intervention "+esc(p.date)+(p.site?" - "+esc(p.site):""), body);
+  // Les plans (avec pastilles colorees selon la consommation) sont construits de facon
+  // asynchrone (chargement + rasterisation des images), puis la fiche est generee.
+  (async function(){
+    let plansHtml = "";
+    try { plansHtml = await construirePlansFiche(saisies, posteById); } catch(_e){ plansHtml = ""; }
+    const planSection = plansHtml ? ("<div style='"+H3+"'>Plan d'implantation — état des postes</div>"+plansHtml) : "";
+    const body =
+      "<h1 style='font-size:20px;color:#0f2864;margin:0 0 6px'>Fiche d'intervention</h1>"+
+      "<div style='display:flex;gap:22px;flex-wrap:wrap;font-size:12px;color:#374151;margin-bottom:6px'>"+
+        "<div><strong>Date :</strong> "+esc(p.date)+"</div>"+
+        "<div><strong>Type :</strong> "+typeLabel+"</div>"+
+        "<div><strong>Technicien :</strong> "+esc(p.technicien||"—")+"</div>"+
+        "<div><strong>Site :</strong> "+esc(p.site||"")+"</div>"+
+      "</div>"+
+      corps+
+      planSection+
+      "<div style='"+H3+"'>Notes du passage</div>"+notesHtml+
+      "<div style='"+H3+"'>Recommandations du jour</div>"+recosHtml+
+      signatureHtml;
+    exportHTML("Fiche intervention "+esc(p.date)+(p.site?" - "+esc(p.site):""), body);
+  })();
 }
 
 function exportRapport(prestation, item) {
@@ -13622,6 +13716,10 @@ function PlanImplantation({ seuilsGlobaux }) {
       canvas.height = img.height * scale;
       const ctx = canvas.getContext("2d");
       ctx.scale(scale, scale);
+      // Facteur d'echelle : les pastilles/legende/titre etaient en taille fixe (px) sur
+      // l'image NATIVE. Sur un grand plan (photo haute resolution), elles paraissaient
+      // minuscules. On les agrandit proportionnellement a la largeur de l'image.
+      const k = Math.max(1, img.width/1100);
 
       // Draw plan image
       ctx.drawImage(img, 0, 0, img.width, img.height);
@@ -13634,7 +13732,7 @@ function PlanImplantation({ seuilsGlobaux }) {
         const col = getPosteColor(p, selDate);
         const x = (parseFloat(pt.x)/100) * img.width;
         const y = (parseFloat(pt.y)/100) * img.height;
-        const r = (PASTILLE_CONFIG.size/2);
+        const r = (PASTILLE_CONFIG.size/2) * k;
 
         // Pastille (forme selon le type de poste)
         canvasPastilleForme(ctx, posteFormes[categorieForme(p)]||"rond", x, y, r, col);
@@ -13642,14 +13740,14 @@ function PlanImplantation({ seuilsGlobaux }) {
         // Label
         const label = posteLabel(p.id);
         ctx.fillStyle = PASTILLE_CONFIG.labelColor;
-        ctx.font = "bold "+posteLabelFontSize(label,PASTILLE_CONFIG.labelSize)+"px sans-serif";
+        ctx.font = "bold "+Math.round(posteLabelFontSize(label,PASTILLE_CONFIG.labelSize)*k)+"px sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(label, x, y);
       });
 
       // Legend based on modeColor
-      const legendY = img.height - 30;
+      const legendY = img.height - 30*k;
       let legendsC = [];
       if (modeColor==="etat") {
         legendsC = [["#22c55e","Sans activité"],["#f59e0b","Partielle"],["#ef4444","Totale / Capture"]];
@@ -13659,24 +13757,25 @@ function PlanImplantation({ seuilsGlobaux }) {
         const zoneColors = {"Exterieur":"#3b82f6","Locaux techniques":"#f59e0b","Combles":"#8b5cf6","Emballages":"#22c55e","Conditionnement":"#ef4444","Bureaux":"#06b6d4","Maintenance":"#84cc16","Stockage":"#f97316","Autres":"#7a90aa"};
         legendsC = Object.entries(zoneColors);
       }
-      let lx = 10;
-      ctx.font = "bold 9px sans-serif";
+      let lx = 10*k;
+      ctx.font = "bold "+Math.round(9*k)+"px sans-serif";
       legendsC.forEach(([c,l,forme]) => {
-        canvasPastilleForme(ctx, forme||"rond", lx+6, legendY+8, 6, c);
+        canvasPastilleForme(ctx, forme||"rond", lx+6*k, legendY+8*k, 6*k, c);
         ctx.fillStyle = "#000";
         ctx.textAlign = "left";
-        ctx.fillText(l, lx+16, legendY+8);
-      lx += ctx.measureText(l).width + 30;
+        ctx.textBaseline = "middle";
+        ctx.fillText(l, lx+16*k, legendY+8*k);
+      lx += ctx.measureText(l).width + 30*k;
       });
 
       // Titre + logo client dans le canvas en haut
       ctx.fillStyle = "rgba(15,40,100,0.85)";
-      ctx.fillRect(0, 0, img.width, 32);
+      ctx.fillRect(0, 0, img.width, 32*k);
       ctx.fillStyle = "#fff";
-      ctx.font = "bold 14px Arial,sans-serif";
+      ctx.font = "bold "+Math.round(14*k)+"px Arial,sans-serif";
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillText(activePlanData2.label+(pageName?" - "+pageName:"")+" - "+CLIENT_CONFIG.nom+(selDate && modeColor!=="type"?" - "+selDate:""), 10, 16);
+      ctx.fillText(activePlanData2.label+(pageName?" - "+pageName:"")+" - "+CLIENT_CONFIG.nom+(selDate && modeColor!=="type"?" - "+selDate:""), 10*k, 16*k);
 
       // Open in new window — avec logo client en haut à droite via HTML
       const dataUrl = canvas.toDataURL("image/png");
