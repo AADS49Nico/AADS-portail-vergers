@@ -1124,6 +1124,10 @@ function _chargerImageFiche(url){
 async function construirePlansFiche(saisies, posteById){
   var esc=function(t){return String(t==null?"":t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");};
   var H3="font-size:13px;color:#0f2864;border-bottom:1px solid #e5e7eb;padding-bottom:4px;margin:18px 0 8px";
+  // Formes des pastilles : MEMES formes que le plan d'implantation (configurables).
+  // Le plan lit "aads_poste_formes" dans le localStorage ; on fait pareil ici.
+  var formesLive = {...POSTE_FORMES_DEFAUT};
+  try { var _sf = localStorage.getItem("aads_poste_formes"); if(_sf) formesLive = {...formesLive, ...JSON.parse(_sf)}; } catch(_e){}
   try{
     var plansRaw = await sbGet("plans").catch(function(){return null;});
     var positions = await sbGet("poste_positions").catch(function(){return null;});
@@ -1156,7 +1160,7 @@ async function construirePlansFiche(saisies, posteById){
           var col = ficheConsoColorPlan(s);
           var x=(parseFloat(q.x)/100)*im.width, y=(parseFloat(q.y)/100)*im.height;
           var r=(PASTILLE_CONFIG.size/2)*k;
-          canvasPastilleForme(ctx, POSTE_FORMES_DEFAUT[categorieForme(po)]||"rond", x, y, r, col);
+          canvasPastilleForme(ctx, formesLive[categorieForme(po)]||"rond", x, y, r, col);
           var label=posteLabel(po.id);
           ctx.fillStyle=PASTILLE_CONFIG.labelColor;
           ctx.font="bold "+Math.round(posteLabelFontSize(label,PASTILLE_CONFIG.labelSize)*k)+"px sans-serif";
@@ -7708,6 +7712,9 @@ function SaisiePassage({ seuilsGlobaux, setSeuilsGlobaux, setReinterventions, se
   const [filterAnneeMol, setFilterAnneeMol] = useState("Toutes");
   const [deivForm, setDeivForm] = useState({ date:"", technicien:"" });
   const [deivSaisies, setDeivSaisies] = useState({});
+  // Saisie classique : afficher TOUS les postes (utile en modification pour saisir un
+  // poste ajoute apres coup, meme s'il ne correspond pas au type du passage).
+  const [showAllPostes, setShowAllPostes] = useState(false);
   // Mode saisie telephone : poste selectionne + recherche + postes deja valides
   const [mobPosteId, setMobPosteId] = useState("");
   const [mobRecherche, setMobRecherche] = useState("");
@@ -7793,7 +7800,7 @@ function SaisiePassage({ seuilsGlobaux, setSeuilsGlobaux, setReinterventions, se
     reader.readAsDataURL(file);
   }
 
-  function startNew() { setForm({date:"",technicien:"",type:"Rongeurs",notes:"",signature:"",signature_client:""}); setSaisies(initSaisiesAvecMolecule({})); setView("saisie"); }
+  function startNew() { setForm({date:"",technicien:"",type:"Rongeurs",notes:"",signature:"",signature_client:""}); setSaisies(initSaisiesAvecMolecule({})); setShowAllPostes(false); setView("saisie"); }
   // Mode telephone : meme form + saisies (donc meme enregistrement, meme branchement
   // plan/tendances), mais saisie poste par poste via liste alphabetique + recherche.
   function startMobile() {
@@ -8055,7 +8062,7 @@ function SaisiePassage({ seuilsGlobaux, setSeuilsGlobaux, setReinterventions, se
                     <div style={{fontSize:11,color:"#7a90aa"}}>{p.technicien} — {p.type}</div>
                   </div>
                   <div style={{display:"flex",gap:6}}>
-                    <button onClick={()=>{setEditingPassage(p.id);const saisiesData=typeof p.saisies==="string"?JSON.parse(p.saisies||"{}"):p.saisies||{};setSaisies(saisiesData);const d=p.date&&p.date.includes("/")?p.date.split("/").reverse().join("-"):p.date;setForm({date:d,technicien:p.technicien,type:p.type,notes:p.notes||"",signature:p.signature||"",signature_client:p.signature_client||""});setActiveTab("saisie_tab");setView("saisie");}}
+                    <button onClick={()=>{setEditingPassage(p.id);const saisiesData=typeof p.saisies==="string"?JSON.parse(p.saisies||"{}"):p.saisies||{};setSaisies(saisiesData);const d=p.date&&p.date.includes("/")?p.date.split("/").reverse().join("-"):p.date;setForm({date:d,technicien:p.technicien,type:p.type,notes:p.notes||"",signature:p.signature||"",signature_client:p.signature_client||""});setShowAllPostes(true);setActiveTab("saisie_tab");setView("saisie");}}
                       style={{background:"#1d4ed822",color:"#3b82f6",border:"1px solid #3b82f644",borderRadius:6,padding:"4px 10px",fontSize:11,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>
                       Modifier
                     </button>
@@ -8801,19 +8808,26 @@ function SaisiePassage({ seuilsGlobaux, setSeuilsGlobaux, setReinterventions, se
                     }} style={{background:"#1e40af22",color:"#1e40af",border:"1px solid #1e40af44",borderRadius:7,padding:"5px 12px",fontSize:11,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>
                       🔵 Tout Kripto (RE)
                     </button>
-                    <span style={{fontSize:12,color:"#7a90aa"}}>{Object.keys(saisies).filter(k=>saisies[k]&&(saisies[k].etat||Object.keys(saisies[k]).some(f=>f.startsWith("cap_")||f.startsWith("iv_")))).length} saisis / {getPostesForType(form.type).length}</span>
+                    <button onClick={()=>setShowAllPostes(v=>!v)}
+                      title="Afficher tous les postes du site (utile pour saisir un poste ajouté récemment)"
+                      style={{background:showAllPostes?"#22c55e22":"#243352",color:showAllPostes?"#22c55e":"#7a90aa",border:"1px solid "+(showAllPostes?"#22c55e":"#3d5270"),borderRadius:7,padding:"5px 12px",fontSize:11,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>
+                      {showAllPostes?"✓ Tous les postes":"Selon le type"}
+                    </button>
+                    <span style={{fontSize:12,color:"#7a90aa"}}>{Object.keys(saisies).filter(k=>saisies[k]&&(saisies[k].etat||saisies[k].statut_poste||Object.keys(saisies[k]).some(f=>(f.startsWith("cap_")||f.startsWith("iv_"))&&parseInt(saisies[k][f]||0)>0))).length} saisis / {(showAllPostes?sortPostes(postes):getPostesForType(form.type)).length}</span>
                   </div>
                 </div>
                 <div style={{maxHeight:520,overflowY:"auto"}}>
-                  {getPostesForType(form.type).map((p,i)=>{
+                  {(showAllPostes?sortPostes(postes):getPostesForType(form.type)).map((p,i)=>{
                     const s = saisies[p.id]||{};
                     const nuisible = p.nuisible||"Rongeurs";
                     const codeCouleur = getCodeCouleur(p,s);
                     const totalCaptures = (parseInt(s.cap_souris||0))+(parseInt(s.cap_ratBrun||0))+(parseInt(s.cap_ratNoir||0));
+                    const dejaSaisi = !!(s && ((s.etat!=null && String(s.etat).trim()!=="") || s.statut_poste || Object.keys(s).some(k=>(k.startsWith("cap_")||k.startsWith("iv_"))&&parseInt(s[k]||0)>0)));
                     return (
-                      <div key={p.id} style={{padding:"12px 18px",borderTop:"1px solid #243352",background:i%2===0?"transparent":"#ffffff04",borderLeft:"3px solid "+codeCouleur}}>
+                      <div key={p.id} style={{padding:"12px 18px",borderTop:"1px solid #243352",background:i%2===0?"transparent":"#ffffff04",borderLeft:"3px solid "+(dejaSaisi?"#22c55e":codeCouleur)}}>
                         <div style={{display:"flex",flexWrap:"wrap",gap:10,alignItems:"center",marginBottom:10}}>
                           <div style={{minWidth:70,fontFamily:"monospace",fontSize:12,fontWeight:700,color:"#f1f5f9"}}>{p.id}</div>
+                          {dejaSaisi && <span style={{fontSize:9,fontWeight:700,background:"#22c55e22",color:"#22c55e",border:"1px solid #22c55e55",borderRadius:4,padding:"1px 6px"}}>✓ déjà saisi</span>}
                           <div style={{flex:1,fontSize:11,color:"#7a90aa"}}>{(p.zone||"").slice(0,30)}</div>
                           <span style={{fontSize:9,fontWeight:700,background:"#243352",color:NUISIBLE_COLORS[nuisible]||"#7a90aa",borderRadius:4,padding:"1px 6px"}}>{nuisible}</span>
                           <span style={{width:12,height:12,borderRadius:"50%",background:codeCouleur,display:"inline-block",boxShadow:"0 0 5px "+codeCouleur,flexShrink:0}}/>
